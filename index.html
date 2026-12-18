@@ -684,7 +684,7 @@ function drawPcs(){
   var l = PCS.filter(function(p){ return (!F.centre || p.Centre === F.centre) && (!q || [p.Hostname, p.Desk, p.AssignedTo, p.IPs, p.OS, p.Serial, p.LoggedUser, p.Model].join(' ').toLowerCase().indexOf(q) >= 0); })
     .sort(function(a, b){ return ((a.Centre || 'ZZZ') + a.Hostname) < ((b.Centre || 'ZZZ') + b.Hostname) ? -1 : 1; });
   var h = '<div class="bar">' + centreFilter('drawPcs()') + '<input id="pcq" placeholder="Search name, desk, IP, user" value="' + esc(PCQ) + '" style="flex:2" oninput="PCQ=this.value;drawPcs();var e=$(\'pcq\');e.focus();e.setSelectionRange(e.value.length,e.value.length)"></div>';
-  h += '<div class="row" style="margin:0 2px 8px"><div class="muted grow">' + l.length + ' PCs. They appear here once the client runs on them.</div><button class="btn sec" onclick="go(\'qr\',null,true)">Print labels</button><button class="btn sec" onclick="exportExcel()">Export to Excel</button></div><div class="card list">';
+  h += '<div class="row" style="margin:0 2px 8px"><div class="muted grow">' + l.length + ' PCs. They appear here once the client runs on them.</div><button class="btn sec" onclick="avView()">Antivirus</button><button class="btn sec" onclick="go(\'qr\',null,true)">Print labels</button><button class="btn sec" onclick="exportExcel()">Export to Excel</button></div><div class="card list">';
   h += l.map(function(p){
     var pdot = !p.LastSeen ? (p.stale ? 'var(--warn)' : 'var(--blue)') : !p.online ? 'var(--idle)' : (p.NetStatus && p.NetStatus.indexOf('All OK') !== 0) ? 'var(--down)' : 'var(--up)';
     return '<div class="item" onclick="openPc(\'' + esc(p.PCID) + '\')"><span class="dot" style="background:' + pdot + '"></span><div class="grow">' +
@@ -696,6 +696,35 @@ function drawPcs(){
       '<div class="muted">' + esc((p.OS || '').replace('Microsoft ', '')) + ' ' + esc(p.DisplayVersion) + '  ' + esc(p.CPUModel || '') + '  ' + esc(p.RAMGB) + ' GB' + (p.DiskType ? ' ' + esc(p.DiskType) : '') + (p.AssignedTo ? '  ' + esc(p.AssignedTo) : '') + '</div></div></div>';
   }).join('') + (l.length ? '' : '<div class="muted">No PCs</div>') + '</div>';
   $('view').innerHTML = h;
+}
+/* antivirus status of every PC, from what each PC client reports */
+function avState(p){
+  var s = String(p.AVStatus || ''), lo = s.toLowerCase();
+  if (!p.LastSeen) return { k: 'none', t: 'No client report yet' };
+  if (!s) return { k: 'bad', t: 'No antivirus found' };
+  var parts = lo.split(';');
+  if (parts.some(function(x){ return / on,/.test(x) && /up to date/.test(x); })) return { k: 'ok', t: s };
+  if (parts.some(function(x){ return / on,/.test(x); })) return { k: 'warn', t: s };
+  return { k: 'bad', t: s };
+}
+function avView(){
+  var l = PCS.filter(function(p){ return !F.centre || p.Centre === F.centre; });
+  var g = { bad: [], warn: [], none: [], ok: [] };
+  l.forEach(function(p){ var a = avState(p); g[a.k].push({ p: p, a: a }); });
+  var col = { bad: 'var(--down)', warn: 'var(--warn)', none: 'var(--idle)', ok: 'var(--up)' };
+  var ttl = { bad: 'Antivirus off or missing', warn: 'Antivirus on but out of date', none: 'No report from the PC yet', ok: 'Protected' };
+  var h = '<div class="h2" style="margin-top:0">Antivirus, ' + esc(F.centre || 'all centres') + '</div>' +
+    '<div class="row" style="flex-wrap:wrap;gap:8px;margin-bottom:8px">' + ['bad', 'warn', 'none', 'ok'].map(function(k){ return '<span class="pill" style="background:' + col[k] + ';color:#fff">' + g[k].length + ' ' + ttl[k] + '</span>'; }).join('') + '</div>';
+  ['bad', 'warn', 'none', 'ok'].forEach(function(k){
+    if (!g[k].length) return;
+    h += '<div class="muted" style="margin:8px 0 4px">' + ttl[k] + '</div><div class="list">' + g[k].sort(function(a, b){ return ((a.p.Centre || '') + a.p.Hostname) < ((b.p.Centre || '') + b.p.Hostname) ? -1 : 1; }).map(function(x){
+      return '<div class="item" onclick="closeModal();openPc(\'' + esc(x.p.PCID) + '\')"><span class="dot" style="background:' + col[k] + '"></span><div class="grow"><div>' + esc(x.p.Hostname) + '  <span class="muted">' + esc(x.p.Centre || 'No centre') + '</span></div>' +
+        '<div class="muted">' + esc(x.a.t) + '</div>' + (x.p.LastUpdate ? '<div class="muted">Last Windows update ' + esc(x.p.LastUpdate) + '</div>' : '') + '</div></div>';
+    }).join('') + '</div>';
+  });
+  h += '<div class="muted" style="margin-top:8px">Each PC reports its antivirus with its regular check. A PC with the antivirus off or missing also sends a security alert.</div>' +
+    '<div class="row" style="margin-top:10px"><div class="grow"></div><button class="btn sec" onclick="closeModal()">Close</button></div>';
+  modal(h);
 }
 /* ---------- tickets, asset history, monthly report ---------- */
 var TK = { status: 'Open' };
