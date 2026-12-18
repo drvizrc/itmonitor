@@ -186,6 +186,20 @@ function v_status(){
       '<div>Last network scan</div><div>' + esc(shortTs(d.lastScan) || 'none yet') + (d.lastScan ? ', ' + agoText(d.lastScan) : '') + '</div>' +
       (d.sync ? '<div>Data source</div><div>' + (d.sync.hgrowth ? 'hgrowth server' + (d.sync.lastSync ? ', copied to Google ' + agoText(d.sync.lastSync) : '') + (d.sync.error ? ' <span class="pill Down">Copy failed</span>' : '') : d.sync.master ? 'Copy from hgrowth, ' + agoText(d.sync.lastSync) : (d.sync.lastSync ? '<span class="pill Down">hgrowth offline</span> Google in charge' : 'Google')) + '</div>' : '') +
       '<div>Screen refreshed</div><div>' + esc(d.generated.slice(11)) + ', every 15 seconds</div></div></div>';
+    if (d.conflicts && d.conflicts.length) {
+      h += '<div class="h2" style="color:var(--down)">IP conflicts</div><div class="card list">' + d.conflicts.map(function(c){
+        return '<div class="item"><span class="dot" style="background:var(--down)"></span><div class="grow"><div class="title">' + esc(c.centre) + '  ' + esc(c.ip) + ' used by two devices</div>' +
+          '<div class="muted">' + esc(c.macs ? 'Hardware addresses ' + c.macs : '') + '</div>' +
+          '<div class="muted">' + esc(c.detail || '') + '</div>' +
+          '<div class="muted">Seen ' + esc(c.count) + ' times, first ' + esc(shortTs(c.first)) + ', last ' + esc(shortTs(c.last)) + ', found by ' + esc(c.source) + '</div></div>' +
+          (ME && (ME.role === 'admin' || ME.role === 'manager') ? '<button class="btn sec sm" onclick="event.stopPropagation();fixConflict(\'' + esc(c.id) + '\')">Fixed</button>' : '') + '</div>';
+      }).join('') + '</div>';
+    }
+    if (d.listedTwice && d.listedTwice.length) {
+      h += '<div class="h2" style="color:var(--warn)">Same address listed twice</div><div class="card list">' + d.listedTwice.map(function(c){
+        return '<div class="item"><span class="dot" style="background:var(--warn)"></span><div class="grow"><div class="title">' + esc(c.centre) + '  ' + esc(c.ip) + '</div><div class="muted">' + esc(c.text) + '. Correct the address of one of them on the Devices page.</div></div></div>';
+      }).join('') + '</div>';
+    }
     var downs = d.devices.filter(function(x){ return x.state === 'Down'; });
     if (downs.length) {
       h += '<div class="h2">Down now</div><div class="card list">' + downs.map(devItem).join('') + '</div>';
@@ -231,8 +245,9 @@ function v_centre(code){
       (c.pcs ? '<div class="muted">' + c.pcsOnline + ' of ' + c.pcs + ' PCs reporting over the centre internet</div>' : '') +
       (c.link ? '<div style="color:var(--down);margin-top:6px;font-weight:600">' + esc(c.link) + '</div>' : '') + '</div>';
     h += '<div class="card list">' + (ds.length ? ds.map(devItem).join('') : '<div class="muted">No devices yet</div>') + '</div>';
-    h += speedCard(c);
+    h += speedCard(c) + '<div id="powerCard"></div>';
     $('view').innerHTML = h;
+    powerCard(code);
   }).catch(fail);
 }
 function speedText(t){
@@ -534,6 +549,7 @@ function linksCard(){
     var cs = String(ME.centres || '').toUpperCase().split(/[ ,]+/).filter(String);
     if (isAdmin() || cs.indexOf('ALL') >= 0) row('All centre install pages on hgrowth', 'Manager app, PC client and mobile links for every centre, works on the office network', L.hgrowth + '/download');
     else cs.forEach(function(c){ row('Install page for ' + c, 'Manager app and PC client setup, works on the office network', L.hgrowth + '/download/c/' + encodeURIComponent(c)); });
+    row('Make recovery USB', 'For PCs that will not start. Unzip, then double click Make-CHARM-USB.bat. Also on the desktop after installing the manager app', L.hgrowth + '/download/CHARM_Recovery_USB_Maker.zip');
   }
   return rows.length ? '<div class="card list"><div class="title" style="padding:4px 0 6px">Apps and downloads</div>' + rows.join('') + '</div>' : '';
 }
@@ -631,7 +647,7 @@ function v_settings(){
     var h = '<div class="card">' + list.map(function(s){
       var bool = s.Value === 'true' || s.Value === 'false';
       return '<div class="f"><label>' + esc(s.Key) + '</label>' + (bool ? '<select data-k="' + esc(s.Key) + '"><option value="true"' + (s.Value === 'true' ? ' selected' : '') + '>Yes</option><option value="false"' + (s.Value === 'false' ? ' selected' : '') + '>No</option></select>' :
-        '<input data-k="' + esc(s.Key) + '" value="' + esc(s.Value) + '"' + (['ShutdownMailTime', 'SpeedTestFrom', 'SpeedTestTo'].indexOf(s.Key) >= 0 ? ' type="time"' : '') + '>') + '<div class="hint">' + esc(s.Description) + '</div></div>';
+        '<input data-k="' + esc(s.Key) + '" value="' + esc(s.Value) + '"' + (['ShutdownMailTime', 'SpeedTestFrom', 'SpeedTestTo', 'AutoCleanupTime'].indexOf(s.Key) >= 0 ? ' type="time"' : '') + '>') + '<div class="hint">' + esc(s.Description) + '</div></div>';
     }).join('') + '<button class="btn" onclick="saveSettings()">Save settings</button></div>' +
       '<div class="card row" style="flex-wrap:wrap"><button class="btn sec" onclick="previewShutdown()">Preview shutdown mails</button><button class="btn sec" onclick="testMail()">Send test mail</button><button class="btn sec" onclick="testPush()">Send test push</button><button class="btn sec" onclick="monthlyPreview()">Preview monthly report</button><button class="btn sec" onclick="monthlySendNow()">Send monthly report now</button></div>' +
       '<div class="card muted">Phone alerts. Install the ntfy app from Play Store or App Store, tap Add subscription, enter the PushTopic shown above, and keep the server as ntfy.sh. Everyone who subscribes gets the alerts. Keep the topic secret.</div>';
@@ -759,6 +775,92 @@ function monthlySendNow(){
   if (!confirm('Mail last month report to every centre manager and the alert recipients now?')) return;
   call('monthlySend', {}).then(function(r){ toast('Report for ' + r.month + ' sent for ' + r.centres + ' centres'); }).catch(fail);
 }
+/* ---------- remote commands and server power schedule ---------- */
+function pcCmd(pcid, action, label){
+  var warn = { Shutdown: 'Shut down', Restart: 'Restart', Sleep: 'Put to sleep', MakeStatic: 'Save the current IP, gateway and DNS as a fixed IP on', MakeDhcp: 'Switch back to automatic IP on', Cancel: 'Cancel pending commands for' }[action];
+  var extra = action === 'MakeStatic' ? '\n\nAlso reserve this IP in the router or exclude it from the DHCP range, otherwise another device may be given the same IP later.' :
+    (action === 'Shutdown' || action === 'Restart' || action === 'Sleep') ? '\n\nThe user gets a 2 minute warning to save work. You can cancel during that time.' : '';
+  if (!confirm(warn + ' ' + label + '?' + extra)) return;
+  call('pcCommand', { pcid: pcid, action: action }).then(function(r){ toast(action === 'Cancel' ? 'Cancelled ' + r.cancelled : 'Sent, the PC acts within about a minute'); }).catch(fail);
+}
+function centreCmd(code, action){
+  if (!confirm((action === 'Shutdown' ? 'Shut down' : 'Cancel pending commands for') + ' all PCs at ' + code + '? Servers and the manager PC are left out. Users get a 2 minute warning.')) return;
+  call('pcCommand', { centre: code, action: action }).then(function(r){ toast(action === 'Cancel' ? 'Cancelled ' + r.cancelled : 'Sent to ' + r.sent + ' PCs'); }).catch(fail);
+}
+function setPcPower(pcid, on){
+  call('setPcPower', { pcid: pcid, on: on }).then(function(){ toast(on ? 'Power schedule on' : 'Power schedule off'); openPc(pcid); }).catch(fail);
+}
+function staticIpHtml(r){
+  var p = r.pc, on = String(p.IPMode || '').indexOf('Static') >= 0;
+  var pend = (r.commands || []).filter(function(c){ return (c.action === 'MakeStatic' || c.action === 'MakeDhcp') && (c.status === 'Pending' || c.status === 'Running'); })[0];
+  var want = pend ? pend.action === 'MakeStatic' : on;
+  return '<div class="row" style="margin-top:8px"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" ' + (want ? 'checked ' : '') + (pend ? 'disabled ' : '') +
+    'onchange="toggleStaticIp(\'' + esc(p.PCID) + '\',\'' + esc(p.Hostname) + '\', this)"> Static IP' + (p.IPs ? ' ' + esc(p.IPs) : '') + '</label></div>' +
+    '<div class="muted">' + (pend ? 'Waiting for the PC to switch to ' + (want ? 'static' : 'DHCP') : 'Now ' + (on ? 'static, IP gateway and DNS are fixed in Windows' : 'DHCP, the router gives the IP')) + '</div>';
+}
+function toggleStaticIp(pcid, name, el){
+  var a = el.checked ? 'MakeStatic' : 'MakeDhcp';
+  var msg = el.checked ? 'Fix the current IP, gateway and DNS as static on ' + name + '?\n\nAlso reserve this IP in the router or keep it out of the DHCP range, otherwise another device may get the same IP later.' : 'Switch ' + name + ' back to DHCP? It may get a new IP from the router.';
+  if (!confirm(msg)) { el.checked = !el.checked; return; }
+  call('pcCommand', { pcid: pcid, action: a }).then(function(){ toast('Sent, the PC switches within about a minute'); openPc(pcid); }).catch(function(e){ el.checked = !el.checked; fail(e); });
+}
+var CLEAN_LABELS = { temp: 'Temp files, recycle bin, thumbnails and error reports', winold: 'Old Windows installation (Windows.old)', updates: 'Old Windows update files', defrag: 'Defrag hard disks, TRIM on SSDs' };
+function cleanupDlg(kind, id, label){
+  modal('<div class="h2" style="margin-top:0">Clean up ' + esc(label) + '</div>' +
+    Object.keys(CLEAN_LABELS).map(function(k){ return '<div class="f"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" class="cl" value="' + k + '"' + (k === 'temp' || k === 'updates' ? ' checked' : '') + '> ' + CLEAN_LABELS[k] + '</label></div>'; }).join('') +
+    '<div class="muted">Runs in the background, users can keep working. Old update files and defrag can take 30 to 60 minutes and slow the PC. After removing the old Windows installation you cannot go back to the earlier Windows version.' + (kind === 'centre' ? ' Servers with a power schedule are left out.' : '') + '</div>' +
+    '<div class="row" style="margin-top:10px"><button class="btn" onclick="sendCleanup(\'' + kind + '\',\'' + esc(id) + '\')">Start clean up</button><button class="btn sec" onclick="closeModal()">Close</button></div>');
+}
+function sendCleanup(kind, id){
+  var items = []; document.querySelectorAll('.cl').forEach(function(el){ if (el.checked) items.push(el.value); });
+  if (!items.length) { toast('Pick at least one item'); return; }
+  var p = { action: 'Cleanup', items: items.join(',') }; p[kind] = id;
+  call('pcCommand', p).then(function(r){ closeModal(); toast(kind === 'centre' ? 'Sent to ' + r.sent + ' PCs' : 'Sent, the result shows here when done'); if (kind === 'pcid') openPc(id); }).catch(fail);
+}
+function pcPowerHtml(r){
+  var p = r.pc, h = '';
+  if (isAdmin()) {
+    h += '<div class="h2">Remote control</div><div class="row" style="flex-wrap:wrap">' +
+      ['Shutdown', 'Restart', 'Sleep', 'Cancel'].map(function(a){
+        var l = { Shutdown: 'Shut down', Restart: 'Restart', Sleep: 'Sleep', MakeStatic: 'Make current IP static', MakeDhcp: 'Back to DHCP', Cancel: 'Cancel pending' }[a];
+        return '<button class="btn sec' + (a === 'Shutdown' ? ' red' : '') + '" onclick="pcCmd(\'' + esc(p.PCID) + '\',\'' + a + '\',\'' + esc(p.Hostname) + '\')">' + l + '</button>';
+      }).join('') + '<button class="btn sec" onclick="cleanupDlg(\'pcid\',\'' + esc(p.PCID) + '\',\'' + esc(p.Hostname) + '\')">Clean up</button></div>' +
+      '<div class="muted">Last clean up ' + esc(p.LastCleanup || 'none') + '</div>' +
+      staticIpHtml(r) +
+      '<div class="row" style="margin-top:8px"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" ' + (p.PowerPlan === 'true' ? 'checked ' : '') + 'onchange="setPcPower(\'' + esc(p.PCID) + '\', this.checked)"> Server power schedule, sleeps before closed days and wakes before opening</label></div>';
+  }
+  if (r.plan) h += '<div class="muted" style="margin-top:6px">Next sleep ' + esc(r.plan.sleepAt) + ', wakes ' + esc(r.plan.wakeAt) + (r.plan.reason ? ', ' + esc(r.plan.reason) : '') + '</div>';
+  if (p.LastSleep || p.LastWake) h += '<div class="muted">Last sleep ' + esc(p.LastSleep || 'none') + ', last wake ' + esc(p.LastWake || 'none') + '</div>';
+  if (r.commands && r.commands.length) h += '<div class="muted" style="margin-top:6px">' + r.commands.map(function(c){ return esc(c.time) + '  ' + esc(c.action) + (c.opts ? ' ' + esc(c.opts) : '') + '  ' + esc(c.status) + (c.note ? ', ' + esc(c.note) : '') + '  by ' + esc(c.by); }).join('<br>') + '</div>';
+  return h;
+}
+function powerCard(code){
+  call('powerInfo', { centre: code }).then(function(r){
+    var el = $('powerCard'); if (!el) return;
+    if (!r.servers.length && !isAdmin()) { el.innerHTML = ''; return; }
+    var h = '<div class="card list"><div class="title" style="padding:4px 0 6px">Server sleep and wake</div>';
+    h += r.servers.length ? r.servers.map(function(s){
+      return '<div class="item" onclick="openPc(\'' + esc(s.pcid) + '\')"><div class="grow"><div>' + esc(s.name) + '</div><div class="muted">' + (s.plan ? 'Sleeps ' + esc(s.plan.sleepAt) + ', wakes ' + esc(s.plan.wakeAt) + (s.plan.reason ? ', ' + esc(s.plan.reason) : '') : 'No closed day coming up') + '</div>' +
+        (s.lastWake || s.lastSleep ? '<div class="muted">Last sleep ' + esc(s.lastSleep || 'none') + ', last wake ' + esc(s.lastWake || 'none') + '</div>' : '') + '</div></div>';
+    }).join('') : '<div class="muted">No server has the power schedule on yet. Open the server under PCs and tick Server power schedule.</div>';
+    if (r.overrides.length) h += '<div class="muted" style="padding-top:8px">Day changes</div>' + r.overrides.map(function(o){
+      return '<div class="item" style="cursor:default"><div class="grow">' + esc(o.Date) + '  ' + esc(o.Action) + (o.Time ? ' ' + esc(o.Time) : '') + (o.Note ? '  ' + esc(o.Note) : '') + '</div>' +
+        (canEdit(code) ? '<button class="btn sm sec" onclick="delPowerOv(\'' + esc(o.ID) + '\',\'' + esc(code) + '\')">Remove</button>' : '') + '</div>';
+    }).join('');
+    if (canEdit(code)) h += '<div class="row" style="margin-top:8px;flex-wrap:wrap"><button class="btn sm sec" onclick="addPowerOv(\'' + esc(code) + '\')">Change a day</button>' +
+      (isAdmin() ? '<button class="btn sm sec" onclick="cleanupDlg(\'centre\',\'' + esc(code) + '\',\'all PCs at ' + esc(code) + '\')">Clean up all PCs</button><button class="btn sm sec red" onclick="centreCmd(\'' + esc(code) + '\',\'Shutdown\')">Shut down all PCs</button><button class="btn sm sec" onclick="centreCmd(\'' + esc(code) + '\',\'Cancel\')">Cancel</button>' : '') + '</div>';
+    el.innerHTML = h + '</div>';
+  }).catch(function(){});
+}
+function addPowerOv(code){
+  form('Change server sleep or wake for a day', [
+    { k: 'Date', label: 'Date', type: 'date', half: true },
+    { k: 'Action', label: 'What to do', type: 'select', opts: [{v:'Stay on',l:'Stay on, do not sleep that night'},{v:'Sleep at',l:'Sleep at a set time that day'},{v:'Wake at',l:'Wake at a set time that day'}], half: true },
+    { k: 'Time', label: 'Time, for sleep at or wake at', type: 'time', half: true },
+    { k: 'Note', label: 'Note', half: true }
+  ], { Action: 'Stay on' }, function(o){ o.Centre = code; return call('savePowerOverride', o).then(function(){ toast('Saved'); powerCard(code); }); });
+}
+function delPowerOv(id, code){ call('deletePowerOverride', { ID: id }).then(function(){ powerCard(code); }).catch(fail); }
 function fmtHours(h){ h = +h; return h >= 48 ? Math.round(h / 24) + ' days' : Math.round(h) + ' hours'; }
 function healthShort(p){
   var l = [];
@@ -789,6 +891,7 @@ function openPc(id){
       kv.filter(function(x){ return x[1] && String(x[1]).trim(); }).map(function(x){ return '<div>' + esc(x[0]) + '</div><div>' + esc(x[1]).replace(/; /g, '<br>') + '</div>'; }).join('') + '</div>' +
       '<div class="h2">Software (' + r.software.length + ')</div><input placeholder="Filter software" oninput="filterSoft(this.value)" style="margin-bottom:6px"><div id="softList" style="max-height:260px;overflow:auto;font-size:13px">' +
       r.software.map(function(s){ return '<div class="sw" style="padding:5px 0;border-bottom:1px solid var(--line)">' + esc(s.Name) + ' <span class="muted">' + esc(s.Version) + '  ' + esc(s.Publisher) + '</span></div>'; }).join('') + '</div><br>' +
+      pcPowerHtml(r) + '<br>' +
       '<div class="row" style="flex-wrap:wrap"><button class="btn sec" onclick="closeModal();assetView(\'' + esc(p.PCID) + '\')">Support and QR</button>' + histTicketBtns(p.PCID, p.Hostname, p.Centre, p.AssetCode) + (edit ? '<button class="btn sec" onclick="editCode(\'' + esc(p.PCID) + '\',\'' + esc(p.AssetCode || '') + '\',function(){ openPc(\'' + esc(p.PCID) + '\'); })">Change code</button><button class="btn" id="pcEdit">Edit</button><button class="btn sec" id="pcMon">' + (p.DeviceID ? 'Update monitoring' : 'Monitor this PC') + '</button><button class="btn red" id="pcDel">Delete</button>' : '') +
       '<div class="grow"></div><button class="btn sec" onclick="closeModal()">Close</button></div>';
     modal(h);
@@ -946,6 +1049,7 @@ function drawLive(){
   } else {
     h += '<p class="muted" style="margin:0 2px 8px">Showing the ping agent results, refreshed every 5 seconds. Direct live pinging works on the hgrowth dashboard.</p>';
   }
+  h += pingAnyBox();
   h += '<div class="stats"><div><span class="big" style="color:var(--up)">' + nowUp + '</span><small>Replying</small></div><div><span class="big" style="color:var(--down)">' + nowDown + '</span><small>No reply</small></div><div><span class="big">' + l.length + '</span><small>Devices</small></div></div>' +
     (LIVE.last ? '<p class="muted" style="margin:0 2px 8px">Live ping from hgrowth at ' + esc(LIVE.last) + '</p>' : '') +
     '<div class="card list">' + l.map(function(d){
@@ -961,6 +1065,53 @@ function drawLive(){
         '<span class="muted">' + (window.ITM_LOCAL ? '&#9654;' : '&#8250;') + '</span></div>';
     }).join('') + (l.length ? '' : '<div class="muted">No devices</div>') + '</div>';
   $('view').innerHTML = h;
+}
+function fixConflict(id){
+  if (!confirm('Mark this IP conflict as fixed?')) return;
+  call('resolveConflict', { id: id }).then(function(){ toast('Marked as fixed'); go(VIEW); }).catch(fail);
+}
+var PINGANY = { host: '' };
+function pingAnyBox(){
+  return '<div class="card"><div class="title" style="margin-bottom:6px">Ping any address</div>' +
+    '<div class="row" style="gap:8px"><input id="pingHost" class="grow" placeholder="IP address or PC name, for example 192.168.1.10" value="' + esc(PINGANY.host) + '" onkeydown="if(event.key===\'Enter\')pingAny()"><button class="btn sm" onclick="pingAny()">Ping</button></div>' +
+    '<div class="muted" style="margin-top:4px">' + (window.ITM_LOCAL ? 'Pings from hgrowth until you close the box.' : 'Asks hgrowth to ping 4 times. The answer takes about 10 to 30 seconds.') + '</div></div>';
+}
+function pingAny(){
+  var host = ($('pingHost').value || '').trim();
+  if (!/^[A-Za-z0-9][A-Za-z0-9.\-]{0,252}$/.test(host)) { toast('Type an IP address or PC name'); return; }
+  PINGANY.host = host;
+  $('modal').innerHTML = '<div class="modal"><div class="sheet"><div class="row"><div class="grow"><div class="title">Ping ' + esc(host) + '</div><div class="muted">' + (window.ITM_LOCAL ? 'from hgrowth, runs until you close' : 'from hgrowth, 4 tries') + '</div></div><button class="btn sec sm" id="lpStop">Close</button></div>' +
+    '<pre id="lpOut" style="background:#0f1726;color:#d6f5dd;border-radius:8px;padding:10px;font-size:12px;height:55vh;overflow:auto;white-space:pre-wrap;margin-top:10px"></pre>' +
+    '<div class="muted" id="lpSum"></div></div></div>';
+  var out = $('lpOut'), ok = 0, bad = 0;
+  var count = function(line){ if (/TTL=|ttl=/.test(line)) ok++; else if (/timed out|unreachable|failure|could not find|100% packet loss/i.test(line)) bad++; $('lpSum').textContent = ok + ' replies, ' + bad + ' failed'; };
+  if (window.ITM_LOCAL) {
+    var es = new EventSource('/live/pinghost?token=' + encodeURIComponent(TOKEN) + '&host=' + encodeURIComponent(host));
+    es.onmessage = function(e){ count(e.data); out.textContent += e.data + '\n'; out.scrollTop = out.scrollHeight; };
+    es.onerror = function(){ es.close(); out.textContent += '\n[stopped]\n'; };
+    $('lpStop').onclick = function(){ es.close(); closeModal(); };
+    return;
+  }
+  var stopped = false, tries = 0;
+  $('lpStop').onclick = function(){ stopped = true; closeModal(); };
+  out.textContent = 'Asking hgrowth to ping ' + host + '...\n';
+  call('pingHost', { host: host }).then(function(r){
+    var poll = function(){
+      if (stopped) return;
+      tries++;
+      call('pingResult', { id: r.id }).then(function(x){
+        if (stopped) return;
+        if (!x.done) {
+          if (tries > 45) { out.textContent += '\nNo answer from hgrowth. It may be switched off or its internet may be down.\n'; return; }
+          out.textContent += '.'; setTimeout(poll, 2000); return;
+        }
+        out.textContent = '';
+        (x.lines || []).forEach(function(l){ count(l); out.textContent += l + '\n'; });
+        out.textContent += x.ok ? '\n' + host + ' is answering.\n' : '\n' + host + ' is NOT answering.\n';
+      }).catch(function(e){ out.textContent += '\n' + e.message + '\n'; });
+    };
+    setTimeout(poll, 3000);
+  }).catch(function(e){ out.textContent += e.message + '\n'; });
 }
 function livePing(id){
   var d = (DASH.devices || []).find(function(x){ return x.id === id; });
